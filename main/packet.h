@@ -10,9 +10,12 @@
 #endif
 
 #define FLAGS_BITS              4
-#define MAX_PAYLOAD_SIZE        (MAX_PACKET_SIZE - 10)
-#define SIZE_METADATA_PACKET    5
+
+#define SIZE_METADATA_PACKET    7
 #define BYTES_AFTER_PAYLOAD     1
+#define MAX_PAYLOAD_SIZE        (MAX_PACKET_SIZE - SIZE_METADATA_PACKET - BYTES_AFTER_PAYLOAD)
+
+#define MAGIC_BYTES             0x55AA
 
 
 // 0, 1, 2, 3, 4  и так далее по порядку
@@ -56,11 +59,13 @@ typedef struct _lora_packet {
 extern "C" {
 #endif
 
-void print_packet(Packet* pkt);
+// Записывает пакет в виде строки в buff
+void packet_to_char_buff(char *buff, size_t buff_max_len, Packet* pkt);
 
-// `size_t* size_pkt_buff` - переменная, в которое будет записано значение размера всего пакета. 
-// NOTE: изменения - теперь данные не лежат в куче, а помещаются в buff
-void packet_to_bytes(Packet *pkt, uint8_t* buff, size_t* size_pkt_buff);
+// `size_t* size_pkt_buff` - переменная, в которое будет записано значение размера всего пакета.
+// в buff записываются байты пакета.
+// return - код ошибки (0 - успешно) 
+int packet_to_bytes(Packet *pkt, uint8_t* buff, size_t* size_pkt_buff);
 
 // Создает в куче пакет (`malloc`) - необходимо очищать после обработки
 Packet* packet_from_bytes(const uint8_t* pkt_raw);

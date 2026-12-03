@@ -18,12 +18,15 @@ static const BLEUUID CHR_LORA_CONFIGURE_UUID("550e8400-e29b-41d4-a716-4466554400
 static const BLEUUID CHR_NOTIFY_RSSI_UUID("550e8400-e29b-41d4-a716-446655440005");
 
 
+// FIXME: ВЫнести кэлбеки в отдельный файл и в BLEManagerClass добавить функции для их установки 
 static void onSubcribeLog(const BLECharacteristic &chr, const BLEConnInfo &conn, uint16_t subValue) {
+    // вести счетчик подписчиков (если их ноль, оключать rssi timer)
     ESP_LOGI(LOG_TAG, "Новый подписчик на уведомления");
     ESP_LOGI(LOG_TAG, "Подписок: %d", chr.getSubscribedCount());
 }
 
 
+// FIXME: ВЫнести кэлбеки в отдельный файл и в BLEManagerClass добавить функции для их установки 
 static void onConnect(const BLEServer &s, const BLEConnInfo &conn) {
     ESP_LOGI(LOG_TAG, "Connected");
     gpio_set_level(GPIO_LED, 1);
@@ -32,6 +35,7 @@ static void onConnect(const BLEServer &s, const BLEConnInfo &conn) {
 }
 
 
+// FIXME: ВЫнести кэлбеки в отдельный файл и в BLEManagerClass добавить функции для их установки 
 static void onDisconnect(const BLEServer &server, const BLEConnInfo &conn, uint8_t reason) {
     ESP_LOGI(LOG_TAG, "Disconnected, reason: 0x%02X", reason);
     for (int i = 0; i < 2; i++) {
@@ -47,10 +51,6 @@ static void configureLED() {
     gpio_reset_pin(GPIO_LED);
     gpio_set_direction(GPIO_LED, GPIO_MODE_OUTPUT);
 }
-
-// BLEManagerClass::~BLEManagerClass()  {
-//     delete server;
-// }
 
 
 void BLEManagerClass::init() {

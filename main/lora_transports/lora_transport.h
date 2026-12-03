@@ -22,7 +22,10 @@ extern "C" {
 
 int get_transport_edges();
 
-Packet* transport_receive_packet(RSSI* rssi);
+Packet* transport_receive_packet(uint8_t *pkt_raw_buff, size_t *pkt_length);
+
+// Получаем последний rssi
+RSSI get_last_rssi();
 
 bool transport_send_packet(Packet *packet);
 

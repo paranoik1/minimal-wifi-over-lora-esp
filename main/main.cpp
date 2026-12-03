@@ -9,6 +9,7 @@
 #include <hal/gpio_types.h>
 
 #include "esp_err.h"
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "packet.h"
 #include "BLEManager.hpp"
@@ -20,7 +21,6 @@
 #define LOG_TAG             "main"
 
 
-QueueHandle_t client_received_packets_queue;
 QueueHandle_t server_received_packets_queue;
 QueueHandle_t send_packets_queue;
 QueueHandle_t lora_config_queue;
@@ -28,12 +28,11 @@ QueueHandle_t lora_config_queue;
 
 // Я не особо разобрался, что такое inline, поэтому просто удалил его навсякий
 BLEManagerClass BLEManager;
-static volatile RSSI last_rssi = 0;
 
 
-void queue_send_and_wait(QueueHandle_t queue, Packet *pkt) {
+void queue_send_and_wait(QueueHandle_t queue, void *data) {
     while (1) {
-        if (xQueueSend(queue, &pkt, pdMS_TO_TICKS(20)) != pdTRUE) {
+        if (xQueueSend(queue, &data, pdMS_TO_TICKS(20)) != pdTRUE) {
             ESP_LOGD(LOG_TAG, "ОЧередь заполнена, ждем");
             continue;
         } 
@@ -46,18 +45,32 @@ void queue_send_and_wait(QueueHandle_t queue, Packet *pkt) {
 Таска для приема сообщений от LoRa и закидваний их в очередь server_received_packets_queue (не занимается проверкой контрольной суммы и ID пользователя)
 */
 void task_receive_server_packets(void *pvParameters) {
+    uint8_t pkt_raw[MAX_PACKET_SIZE] = {0};
+    size_t pkt_size = MAX_PACKET_SIZE;
+
     while (1) {
-        RSSI rssi = 0;
-        Packet *pkt = transport_receive_packet(&rssi);
+        memset(pkt_raw, 0, pkt_size);
+        Packet *pkt = transport_receive_packet(pkt_raw, &pkt_size);
+
         vTaskDelay(pdMS_TO_TICKS(20));
+
         if (pkt == NULL) continue;
 
-        last_rssi = rssi;
+        if (pkt_size != SIZE_METADATA_PACKET + pkt->length_payload + BYTES_AFTER_PAYLOAD) {
+            ESP_LOGE("receive_server", "Ошибка длины");
+            free_packet(&pkt);
+            continue;
+        }
+
+        // длина пакета без crc8
+        uint8_t calculated_crc8 = packet_raw_calculate_crc(pkt_raw + 2, pkt_size - 3);
+        if (pkt->crc8 != calculated_crc8) {
+            ESP_LOGE("receive_pkt", "Получен поломаный пакет, отбрасываем");
+            free_packet(&pkt);
+            continue;
+        }
 
         queue_send_and_wait(server_received_packets_queue, pkt);
-
-        printf("Receive packet: ");
-        print_packet(pkt);
     }
 }
 
@@ -68,23 +81,33 @@ void task_receive_server_packets(void *pvParameters) {
 #define MAX_RETRIES_SEND_PACKET     5
 
 void task_send_packets_to_server(void *pvParameters) {
+    const char *tag = "send_pkt";
+    char pkt_buff_char[150] = {0};
+
     while (1) {
         Packet* pkt = NULL;
         if (xQueueReceive(send_packets_queue, &pkt, pdMS_TO_TICKS(20)) != pdTRUE)
             continue;
 
+        if (pkt == NULL) continue;
+
+        packet_to_char_buff(pkt_buff_char, sizeof(pkt_buff_char), pkt);
+        ESP_LOGI(tag, "Отправляем пакет: %s", pkt_buff_char);
+        memset(pkt_buff_char, 0, sizeof(pkt_buff_char));
+
         int retries = 0;
         while (1) {
             bool success = transport_send_packet(pkt);
             if (success) {
-                ESP_LOGI(LOG_TAG, "Успешная отправка, повторных попыток: %d", retries);
+                ESP_LOGI(tag, "Успешная отправка, повторных попыток: %d", retries);
                 break;
             }
 
             if (MAX_RETRIES_SEND_PACKET < retries++) {
-                ESP_LOGE(LOG_TAG, "Не удалось отправить пакет, попыток: %d", retries);
+                ESP_LOGE(tag, "Не удалось отправить пакет, попыток: %d", retries);
                 break;
             }
+            vTaskDelay(pdMS_TO_TICKS(100));
         }
 
         free_packet(&pkt);
@@ -96,30 +119,26 @@ void task_send_packets_to_server(void *pvParameters) {
 Таска для обработки полученных пакетов (сообщений) от сервера (проверка контрольной суммы, проверка user_id) с последующей отправкой по BLE клиенту
 */
 void task_process_server_packets(void *pvParameters) {
+    const char* tag = "process_pkt";
+    char pkt_buff_char[150] = {0};
+
+    size_t pkt_size = 0;
+    uint8_t pkt_raw[MAX_PACKET_SIZE] = {0};
+
     while (1) {
         Packet *pkt = NULL;
         if (xQueueReceive(server_received_packets_queue, &pkt, pdMS_TO_TICKS(20)) != pdTRUE) 
             continue;
 
-        size_t pkt_size = 0;
-        uint8_t pkt_raw[MAX_PACKET_SIZE] = {0};
+        packet_to_char_buff(pkt_buff_char, sizeof(pkt_buff_char), pkt);
+        ESP_LOGD(tag, "валидный пакет: %s", pkt_buff_char);
+        memset(pkt_buff_char, 0, sizeof(pkt_buff_char));
 
-        packet_to_bytes(pkt, pkt_raw, &pkt_size);
-        // длина пакета без crc8
-        uint8_t calculated_crc8 = packet_raw_calculate_crc(pkt_raw, pkt_size - 1);
+        int status = packet_to_bytes(pkt, pkt_raw, &pkt_size);
+        if (status == 0)
+            BLEManager.notifyResponsePacket(pkt_raw, pkt_size);
 
-        if (pkt->crc8 != calculated_crc8) {
-            ESP_LOGD("process_pkt", "Несоответствие контрольных сумм: pkt.crc8 (%d) != calculated_crc8 (%d) )", pkt->crc8, calculated_crc8);
-            goto free_pkt; 
-        }
-
-        ESP_LOGD("process_pkt", "валидный пакет: ");
-        print_packet(pkt);
-        BLEManager.notifyResponsePacket(pkt_raw, pkt_size);
-
-    free_pkt:
         free_packet(&pkt);
-
         vTaskDelay(pdMS_TO_TICKS(12));
     }
 }
@@ -128,7 +147,7 @@ void task_process_server_packets(void *pvParameters) {
 void __init_queue(QueueHandle_t *queue, const char* error_message) {
     *queue = xQueueCreate(MAX_ITEMS_QUEUE, sizeof(Packet*));
     if (queue == NULL) {
-        printf("%s\n", error_message);
+        ESP_LOGE("init_queue", "%s\n", error_message);
         while(1);
     }
 }
@@ -138,7 +157,6 @@ void __init_queue(QueueHandle_t *queue, const char* error_message) {
 */
 void init_queue_tasks() {
     __init_queue(&server_received_packets_queue, "Queue server_received_packets is NULL");
-    __init_queue(&client_received_packets_queue, "Queue client_received_packets is NULL");
     __init_queue(&send_packets_queue, "Queue send_packets is NULL");
     __init_queue(&lora_config_queue, "Queue lora_config_queue is NULL");
 }
@@ -147,14 +165,15 @@ void init_queue_tasks() {
 void configure_logging() {
     // esp_log_level_set("*", ESP_LOG_INFO);
     esp_log_level_set("BLEManager", ESP_LOG_DEBUG);
+    esp_log_level_set("process_pkt", ESP_LOG_DEBUG);
     esp_log_level_set("transport", ESP_LOG_DEBUG);
     esp_log_level_set("client_configure_lora", ESP_LOG_DEBUG);
 }
 
 
 static void timer_notify_last_rssi(void *params) {
+    RSSI last_rssi = get_last_rssi();
     ESP_LOGD("timer_notify_rssi", "Notify RSSI: %d", last_rssi);
-    // FIXME: А может ли быть RSSI = 0?
     if (last_rssi != 0) 
         BLEManager.notifyRssi(last_rssi);
 }
@@ -177,7 +196,9 @@ void on_client_request_packet(BLECharacteristic chr, const BLEConnInfo &conn) {
     const uint8_t* pkt_raw = chr.getValue(&size_packet);
     Packet* packet = packet_from_bytes(pkt_raw);
 
-    queue_send_and_wait(client_received_packets_queue, packet);
+    queue_send_and_wait(send_packets_queue, packet);
+
+    // queue_send_and_wait(client_received_packets_queue, packet);
 
     if (timer_started_success) {
         ESP_LOGW(tag, "timer уже существует и запущен");
@@ -277,7 +298,7 @@ extern "C" void app_main(void)
     xTaskCreate(
         task_process_server_packets,
         "Process server packets",
-        2048,
+        4096,
         NULL,
         1,
         NULL
@@ -302,18 +323,6 @@ extern "C" void app_main(void)
             last_edges = cur_edges;
         }
 
-        Packet *pkt = NULL;
-        if (xQueueReceive(client_received_packets_queue, &pkt, pdMS_TO_TICKS(20)) != pdTRUE) {
-            continue;
-        }
-
-        if (pkt == NULL) {
-            printf("Empty packet\n");
-            continue;
-        }
-        
-        printf("Отправляем пакет: ");
-        print_packet(pkt);
-        queue_send_and_wait(send_packets_queue, pkt);
+        vTaskDelay(pdMS_TO_TICKS(20));
     }
 }

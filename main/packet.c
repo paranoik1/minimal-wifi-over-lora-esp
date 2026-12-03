@@ -36,17 +36,25 @@ void __convert_flags_to_string(char* buff, uint8_t flags) {
 
 
 
-
-void packet_to_bytes(Packet *pkt, uint8_t* buff, size_t* size_pkt_buff) {
+int packet_to_bytes(Packet *pkt, uint8_t* buff, size_t* size_pkt_buff) {
     uint8_t* pkt_bytes = buff;
 
-    pkt_bytes[0] = (pkt->user_id << 4) | pkt->msg_type;
-    pkt_bytes[1] = (pkt->session_id << 4) | pkt->flags;
-    pkt_bytes[2] = (uint8_t)(pkt->pkt_id >> 8);
-    pkt_bytes[3] = (uint8_t)pkt->pkt_id;
+    memset(pkt_bytes, 0, MAX_PACKET_SIZE);
+
+    if (pkt->length_payload > MAX_PAYLOAD_SIZE) {
+        ESP_LOGE(LOG_TAG, "length_payload превышает допустимые значения");
+        return 1;
+    }
+
+    pkt_bytes[0] = (uint8_t)(MAGIC_BYTES >> 8);
+    pkt_bytes[1] = (uint8_t)(MAGIC_BYTES & 0xFF);
+    pkt_bytes[2] = (pkt->user_id << 4) | pkt->msg_type;
+    pkt_bytes[3] = (pkt->session_id << 4) | pkt->flags;
+    pkt_bytes[4] = (uint8_t)(pkt->pkt_id >> 8);
+    pkt_bytes[5] = (uint8_t)pkt->pkt_id;
 
     uint8_t length_payload = pkt->length_payload;
-    pkt_bytes[4] = length_payload;
+    pkt_bytes[6] = length_payload;
     
     for (int i = 0; i < length_payload; i++) {
         pkt_bytes[SIZE_METADATA_PACKET + i] = pkt->encrypted_payload[i];
@@ -56,6 +64,7 @@ void packet_to_bytes(Packet *pkt, uint8_t* buff, size_t* size_pkt_buff) {
     pkt_bytes[SIZE_METADATA_PACKET + length_payload] = pkt->crc8;
 
     *size_pkt_buff = SIZE_METADATA_PACKET + length_payload + BYTES_AFTER_PAYLOAD;
+    return 0;
 }
 
 
@@ -67,12 +76,27 @@ Packet* packet_from_bytes(const uint8_t* pkt_raw) {
         return NULL;
     }
 
-    uint8_t header = pkt_raw[0];
-    uint8_t session_info = pkt_raw[1];
-    uint16_t pkt_id = (uint16_t)pkt_raw[2] << 8 | (uint16_t)pkt_raw[3];
-    uint8_t length_payload = pkt_raw[4];
+    uint16_t magic_bytes = (uint16_t)pkt_raw[0] << 8 | (uint16_t)pkt_raw[1];
+    if (magic_bytes != MAGIC_BYTES) {
+        ESP_LOGE(LOG_TAG, "Магические байты не соответствуют ожидаемым: %d != %d", magic_bytes, MAGIC_BYTES);
+        return NULL;
+    }
+
+    uint8_t header = pkt_raw[2];
+    uint8_t session_info = pkt_raw[3];
+    uint16_t pkt_id = (uint16_t)pkt_raw[4] << 8 | (uint16_t)pkt_raw[5];
+    uint8_t length_payload = pkt_raw[6];
+
+    if (length_payload > MAX_PAYLOAD_SIZE) {
+        ESP_LOGE(LOG_TAG, "Получена некорректная длина пакета");
+        return NULL;
+    }
 
     uint8_t* payload = malloc(length_payload);
+    if (payload == NULL) {
+        return NULL;
+    }
+
     memset(payload, 0, length_payload);
 
     for (int i = 0; i < length_payload; i++) {
@@ -101,17 +125,17 @@ Packet* packet_from_bytes(const uint8_t* pkt_raw) {
 }
 
 
-void print_packet(Packet *pkt) {
+void packet_to_char_buff(char *buff, size_t buff_max_len, Packet *pkt) {
     char flags_string[FLAGS_BITS + 1] = {0};
     __convert_flags_to_string(flags_string, pkt->flags);
-    // NOTE: может быть непредвиденное поведение при выводе такой строки (без конечного символа \0)
-    flags_string[FLAGS_BITS] = '\0';
 
     const char* msg_type = __get_msg_type_name(pkt->msg_type);
 
-    printf(
-        "user_id=%d msg_type=%s session_id=%d flags=%s pkg_id=%d length_payload=%d crc8=%d\n",
-        pkt->user_id, msg_type, pkt->session_id, flags_string, pkt->pkt_id, pkt->length_payload, pkt->crc8
+    snprintf(
+        buff,
+        buff_max_len,
+        "user_id=%d msg_type=%s session_id=%d flags=%s pkg_id=%d length_payload=%d",
+        pkt->user_id, msg_type, pkt->session_id, flags_string, pkt->pkt_id, pkt->length_payload
     );
 }
 
@@ -137,6 +161,8 @@ uint8_t packet_raw_calculate_crc(const uint8_t *pkt, size_t size_pkt_without_crc
 
 
 void free_packet(Packet **pkt) {
+    if (pkt == NULL || *pkt == NULL) return;
+
     Packet *packet = *pkt;
     free(packet->encrypted_payload);
     free(packet);

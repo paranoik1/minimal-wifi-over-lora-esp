@@ -32,11 +32,17 @@ static Module* mod = new Module(NSS, DIO1, NRST, BUSY, SPI);
 static SX1262 radio(mod);
 
 static volatile int edges = 0;
-static volatile bool operation_done = true;
+static volatile bool transmiting_packet = false;
+static volatile bool read_operation_done = false;
+static volatile RSSI last_rssi = 0;
+
 
 static void IRAM_ATTR irq_isr() {
     edges += 1;
-    operation_done = true;
+    if (transmiting_packet) 
+        transmiting_packet = false;
+    else 
+        read_operation_done = true;
 }
 
 
@@ -49,22 +55,27 @@ esp_err_t lora_init()
         return ESP_FAIL;
 
     radio.setDio2AsRfSwitch(true);
-    radio.setSyncWord(0x12, 0x24); 
+    radio.setSyncWord(0x12); 
     // Тоже самое, что и setDio1Action, только метод ниже определен для всех лора модулей (SX127x и тд)
     // Тогда как setDio1Action только для SX126x (является оберткой над setIrqAction)
     radio.setIrqAction(irq_isr);
-    radio.setPreambleLength(8);
-    radio.setCRC(1);
+    radio.setPreambleLength(12);
+    radio.setCRC(0);
 
-    lora_set_bw(250);
-    lora_set_freq(433.10);
-    lora_set_sf(11);
-    lora_set_power(10);
-    lora_set_cr(LORA_CR_4_7);
+    lora_set_bw(500.0f);
+    lora_set_freq(435.15);
+    lora_set_sf(7);
+    lora_set_power(5);
+    lora_set_cr(LORA_CR_4_6);
 
     radio.startReceive();
 
     return ESP_OK;
+}
+
+
+RSSI get_last_rssi() {
+    return last_rssi;
 }
 
 
@@ -74,29 +85,42 @@ int get_transport_edges()
     return edges;
 }
 
-Packet* transport_receive_packet(RSSI* rssi)
+Packet* transport_receive_packet(uint8_t *pkt_raw_buff, size_t *pkt_length)
 {
-    if (!operation_done) return NULL;
-    operation_done = false;
+    if (!read_operation_done) return NULL;
+    read_operation_done = false;
 
-    uint8_t pkt_raw[MAX_PACKET_SIZE] = {0};
-    int status = radio.readData(pkt_raw, sizeof(pkt_raw));
+    int status = radio.readData(pkt_raw_buff, MAX_PACKET_SIZE);
+    *pkt_length = radio.getPacketLength();
+
+    radio.startReceive();
+
+    if (*pkt_length < SIZE_METADATA_PACKET + BYTES_AFTER_PAYLOAD) {
+        ESP_LOGE(TAG, "Получен Пакет слишком маленькой длины");
+        return NULL;
+    }
+
     if (status != RADIOLIB_ERR_NONE) {
         ESP_LOGE(TAG, "Произошла ошибка чтения пакета: %d", status);
         return NULL;
     }
 
-    radio.startReceive();
-    return packet_from_bytes(pkt_raw);
+    last_rssi = radio.getRSSI();
+
+    return packet_from_bytes(pkt_raw_buff);
 }
+
 
 bool transport_send_packet(Packet* packet)
 {
+    if (transmiting_packet)
+        return false;
+
     uint8_t pkt_raw[MAX_PACKET_SIZE] = {0};
     size_t pkt_size = 0;
     packet_to_bytes(packet, pkt_raw, &pkt_size);
 
-    operation_done = false;
+    transmiting_packet = true;
 
     int status = radio.transmit(pkt_raw, pkt_size);
     radio.startReceive();
