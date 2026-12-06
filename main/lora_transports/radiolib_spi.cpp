@@ -10,7 +10,7 @@
 // Пины, которые вы определили
 #define NSS         5
 #define DIO1        13
-#define NRST        15
+#define NRST        27
 #define BUSY        14
 #define SPI_SCK     18
 #define SPI_MISO    19
@@ -19,7 +19,7 @@
 #define TAG         "transport"
 
 
-struct {
+static struct {
     uint8_t power;
     uint8_t sf;
     float bw;                 // Полоса пропускания, кГц
@@ -33,7 +33,7 @@ static SX1262 radio(mod);
 
 static volatile int edges = 0;
 static volatile bool transmiting_packet = false;
-static volatile bool read_operation_done = false;
+static volatile bool read_operation_start = false;
 static volatile RSSI last_rssi = 0;
 
 
@@ -42,7 +42,7 @@ static void IRAM_ATTR irq_isr() {
     if (transmiting_packet) 
         transmiting_packet = false;
     else 
-        read_operation_done = true;
+        read_operation_start = true;
 }
 
 
@@ -62,11 +62,11 @@ esp_err_t lora_init()
     radio.setPreambleLength(12);
     radio.setCRC(0);
 
-    lora_set_bw(500.0f);
+    lora_set_bw(125.0f);
     lora_set_freq(435.15);
-    lora_set_sf(7);
-    lora_set_power(5);
-    lora_set_cr(LORA_CR_4_6);
+    lora_set_sf(11);
+    lora_set_power(20);
+    lora_set_cr(LORA_CR_4_8);
 
     radio.startReceive();
 
@@ -87,13 +87,14 @@ int get_transport_edges()
 
 Packet* transport_receive_packet(uint8_t *pkt_raw_buff, size_t *pkt_length)
 {
-    if (!read_operation_done) return NULL;
-    read_operation_done = false;
+    if (!read_operation_start) return NULL;
 
     int status = radio.readData(pkt_raw_buff, MAX_PACKET_SIZE);
     *pkt_length = radio.getPacketLength();
 
     radio.startReceive();
+
+    read_operation_start = false;
 
     if (*pkt_length < SIZE_METADATA_PACKET + BYTES_AFTER_PAYLOAD) {
         ESP_LOGE(TAG, "Получен Пакет слишком маленькой длины");
@@ -113,7 +114,7 @@ Packet* transport_receive_packet(uint8_t *pkt_raw_buff, size_t *pkt_length)
 
 bool transport_send_packet(Packet* packet)
 {
-    if (transmiting_packet)
+    if (transmiting_packet || read_operation_start)
         return false;
 
     uint8_t pkt_raw[MAX_PACKET_SIZE] = {0};

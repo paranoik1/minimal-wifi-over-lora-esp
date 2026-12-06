@@ -18,49 +18,20 @@ static const BLEUUID CHR_LORA_CONFIGURE_UUID("550e8400-e29b-41d4-a716-4466554400
 static const BLEUUID CHR_NOTIFY_RSSI_UUID("550e8400-e29b-41d4-a716-446655440005");
 
 
-// FIXME: ВЫнести кэлбеки в отдельный файл и в BLEManagerClass добавить функции для их установки 
-static void onSubcribeLog(const BLECharacteristic &chr, const BLEConnInfo &conn, uint16_t subValue) {
-    // вести счетчик подписчиков (если их ноль, оключать rssi timer)
-    ESP_LOGI(LOG_TAG, "Новый подписчик на уведомления");
-    ESP_LOGI(LOG_TAG, "Подписок: %d", chr.getSubscribedCount());
-}
-
-
-// FIXME: ВЫнести кэлбеки в отдельный файл и в BLEManagerClass добавить функции для их установки 
-static void onConnect(const BLEServer &s, const BLEConnInfo &conn) {
-    ESP_LOGI(LOG_TAG, "Connected");
-    gpio_set_level(GPIO_LED, 1);
-    vTaskDelay(pdMS_TO_TICKS(300)); 
-    gpio_set_level(GPIO_LED, 0);
-}
-
-
-// FIXME: ВЫнести кэлбеки в отдельный файл и в BLEManagerClass добавить функции для их установки 
-static void onDisconnect(const BLEServer &server, const BLEConnInfo &conn, uint8_t reason) {
-    ESP_LOGI(LOG_TAG, "Disconnected, reason: 0x%02X", reason);
-    for (int i = 0; i < 2; i++) {
-        gpio_set_level(GPIO_LED, 1);
-        vTaskDelay(pdMS_TO_TICKS(300)); 
-        gpio_set_level(GPIO_LED, 0);
-        vTaskDelay(pdMS_TO_TICKS(300)); 
-    }
-}
-
-
 static void configureLED() {
     gpio_reset_pin(GPIO_LED);
     gpio_set_direction(GPIO_LED, GPIO_MODE_OUTPUT);
 }
 
 
-void BLEManagerClass::init() {
+void BLEManagerClass::init(const Callbacks &callbacks) {
     configureLED();
 
     BLE.begin(BLE_DEVICE_NAME);
 
     server = new BLEServer(BLE.createServer());
-    server->onConnect(onConnect);
-    server->onDisconnect(onDisconnect);
+    server->onConnect(callbacks.on_connect);
+    server->onDisconnect(callbacks.on_disconnect);
 
     service = new BLEService(server->createService(SERVICE_UUID));
     server->advertiseOnDisconnect(true);
@@ -81,7 +52,7 @@ void BLEManagerClass::init() {
         )
     );
     // ch_server_response_pkt->onStatus(onStatusIndicate);
-    ch_server_response_pkt->onSubscribe(onSubcribeLog);
+    ch_server_response_pkt->onSubscribe(callbacks.on_subscribe);
 
     ch_lora_configure = new BLECharacteristic(
         service->createCharacteristic(

@@ -16,10 +16,17 @@ class BLEManagerClass {
         BLECharacteristic *ch_rssi_notification;
 
     public:
+        // Кэлбэки, реализации которых предоставляются вызывающей стороной
+        struct Callbacks {
+            BLEServer::ConnectHandler on_connect;
+            BLEServer::DisconnectHandler on_disconnect;
+            BLECharacteristic::SubscribeHandler on_subscribe;
+        };
+
         BLEManagerClass() = default;
         // ~BLEManagerClass();
 
-        void init();
+        void init(const Callbacks &callbacks);
 
         void onClientRequestPkt(BLECharacteristic::WriteHandler);
         void onClientConfigureLoRa(BLECharacteristic::WriteHandler);

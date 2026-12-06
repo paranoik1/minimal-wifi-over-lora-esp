@@ -19,6 +19,8 @@
 
 #define MAX_ITEMS_QUEUE     20
 #define LOG_TAG             "main"
+#define LOG_TAG_BLE         "BLEManager"
+#define GPIO_LED            GPIO_NUM_2
 
 
 QueueHandle_t server_received_packets_queue;
@@ -99,7 +101,7 @@ void task_send_packets_to_server(void *pvParameters) {
         while (1) {
             bool success = transport_send_packet(pkt);
             if (success) {
-                ESP_LOGI(tag, "Успешная отправка, повторных попыток: %d", retries);
+                ESP_LOGI(tag, "Успешная отправка пакета");
                 break;
             }
 
@@ -107,7 +109,9 @@ void task_send_packets_to_server(void *pvParameters) {
                 ESP_LOGE(tag, "Не удалось отправить пакет, попыток: %d", retries);
                 break;
             }
-            vTaskDelay(pdMS_TO_TICKS(100));
+
+            ESP_LOGD(tag, "Попытка #%d", retries);
+            vTaskDelay(pdMS_TO_TICKS(300));
         }
 
         free_packet(&pkt);
@@ -188,6 +192,35 @@ esp_timer_handle_t timer_handler = NULL;
 static volatile bool timer_started_success = false;
 
 
+/*
+Реализации BLE кэлбэков, передаваемых в BLEManagerClass::init()
+*/
+static void on_subscribe_log(const BLECharacteristic &chr, const BLEConnInfo &conn, uint16_t subValue) {
+    // вести счетчик подписчиков (если их ноль, оключать rssi timer)
+    ESP_LOGI(LOG_TAG_BLE, "Новый подписчик на уведомления");
+    ESP_LOGI(LOG_TAG_BLE, "Подписок: %d", chr.getSubscribedCount());
+}
+
+
+static void on_connect(const BLEServer &s, const BLEConnInfo &conn) {
+    ESP_LOGI(LOG_TAG_BLE, "Connected");
+    gpio_set_level(GPIO_LED, 1);
+    vTaskDelay(pdMS_TO_TICKS(300)); 
+    gpio_set_level(GPIO_LED, 0);
+}
+
+
+static void on_disconnect(const BLEServer &server, const BLEConnInfo &conn, uint8_t reason) {
+    ESP_LOGI(LOG_TAG_BLE, "Disconnected, reason: 0x%02X", reason);
+    for (int i = 0; i < 2; i++) {
+        gpio_set_level(GPIO_LED, 1);
+        vTaskDelay(pdMS_TO_TICKS(300)); 
+        gpio_set_level(GPIO_LED, 0);
+        vTaskDelay(pdMS_TO_TICKS(300)); 
+    }
+}
+
+
 void on_client_request_packet(BLECharacteristic chr, const BLEConnInfo &conn) {
     const char *tag = "request_pkt";
 
@@ -263,7 +296,12 @@ extern "C" void app_main(void)
     // Нужно вызывать после initArduino, в ином случае настройки, сделанные функцией ниже перезапишутся функцией initArduino
     configure_logging();
     // Для работы BLE.h сначало необходимо инициализировать initArduino 
-    BLEManager.init();
+    BLEManagerClass::Callbacks ble_callbacks = {
+        .on_connect = on_connect,
+        .on_disconnect = on_disconnect,
+        .on_subscribe = on_subscribe_log,
+    };
+    BLEManager.init(ble_callbacks);
 
     // Инициализациия транспорта (передача и получение пакетов)
     esp_err_t error = lora_init();
