@@ -182,7 +182,7 @@ Packet* transport_receive_packet(RSSI* rssi) {
         goto exit;
     }
 
-    size_t payload_length = pkt_raw[SIZE_METADATA_PACKET - 1];
+    size_t payload_length = pkt_raw[OFFSET_LENGTH_PAYLOAD];
     size_t remaining_length = payload_length + BYTES_AFTER_PAYLOAD; // payload + CRC
     size_t packet_length = SIZE_METADATA_PACKET + remaining_length;
 

@@ -54,7 +54,9 @@ int packet_to_bytes(Packet *pkt, uint8_t* buff, size_t* size_pkt_buff) {
     pkt_bytes[5] = (uint8_t)pkt->pkt_id;
 
     uint8_t length_payload = pkt->length_payload;
-    pkt_bytes[6] = length_payload;
+    pkt_bytes[OFFSET_LENGTH_PAYLOAD] = length_payload;
+    pkt_bytes[OFFSET_LENGTH_PAYLOAD + 1] = (uint8_t)(pkt->req_id >> 8);
+    pkt_bytes[OFFSET_LENGTH_PAYLOAD + 2] = (uint8_t)(pkt->req_id & 0xFF);
     
     for (int i = 0; i < length_payload; i++) {
         pkt_bytes[SIZE_METADATA_PACKET + i] = pkt->encrypted_payload[i];
@@ -85,7 +87,8 @@ Packet* packet_from_bytes(const uint8_t* pkt_raw) {
     uint8_t header = pkt_raw[2];
     uint8_t session_info = pkt_raw[3];
     uint16_t pkt_id = (uint16_t)pkt_raw[4] << 8 | (uint16_t)pkt_raw[5];
-    uint8_t length_payload = pkt_raw[6];
+    uint8_t length_payload = pkt_raw[OFFSET_LENGTH_PAYLOAD];
+    uint16_t req_id = (uint16_t)pkt_raw[OFFSET_LENGTH_PAYLOAD + 1] << 8 | (uint16_t)pkt_raw[OFFSET_LENGTH_PAYLOAD + 2];
 
     if (length_payload > MAX_PAYLOAD_SIZE) {
         ESP_LOGE(LOG_TAG, "Получена некорректная длина пакета");
@@ -118,6 +121,7 @@ Packet* packet_from_bytes(const uint8_t* pkt_raw) {
     pkt_ptr->flags = session_info & 0x0F;
     pkt_ptr->pkt_id = pkt_id;
     pkt_ptr->length_payload = length_payload;
+    pkt_ptr->req_id = req_id;
     pkt_ptr->encrypted_payload = payload;
     pkt_ptr->crc8 = crc8;
 
@@ -134,8 +138,8 @@ void packet_to_char_buff(char *buff, size_t buff_max_len, Packet *pkt) {
     snprintf(
         buff,
         buff_max_len,
-        "user_id=%d msg_type=%s session_id=%d flags=%s pkg_id=%d length_payload=%d",
-        pkt->user_id, msg_type, pkt->session_id, flags_string, pkt->pkt_id, pkt->length_payload
+        "user_id=%d msg_type=%s session_id=%d flags=%s pkg_id=%d req_id=%d length_payload=%d",
+        pkt->user_id, msg_type, pkt->session_id, flags_string, pkt->pkt_id, pkt->req_id, pkt->length_payload
     );
 }
 

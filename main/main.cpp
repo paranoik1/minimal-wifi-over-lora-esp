@@ -48,26 +48,28 @@ void queue_send_and_wait(QueueHandle_t queue, void *data) {
 */
 void task_receive_server_packets(void *pvParameters) {
     uint8_t pkt_raw[MAX_PACKET_SIZE] = {0};
-    size_t pkt_size = MAX_PACKET_SIZE;
+    size_t pkt_expected_size = 0;
+    const char* tag = "receive_server_pkt";
 
     while (1) {
-        memset(pkt_raw, 0, pkt_size);
-        Packet *pkt = transport_receive_packet(pkt_raw, &pkt_size);
+        memset(pkt_raw, 0, pkt_expected_size);
+        Packet *pkt = transport_receive_packet(pkt_raw, &pkt_expected_size);
 
         vTaskDelay(pdMS_TO_TICKS(20));
 
         if (pkt == NULL) continue;
 
-        if (pkt_size != SIZE_METADATA_PACKET + pkt->length_payload + BYTES_AFTER_PAYLOAD) {
-            ESP_LOGE("receive_server", "Ошибка длины");
+        int pkt_size = SIZE_METADATA_PACKET + pkt->length_payload + BYTES_AFTER_PAYLOAD;
+        if (pkt_expected_size != pkt_size) {
+            ESP_LOGE(tag, "Ошибка длины, expeteced = %d, pkt_size = %d", pkt_expected_size, pkt_size);
             free_packet(&pkt);
             continue;
         }
 
         // длина пакета без crc8
-        uint8_t calculated_crc8 = packet_raw_calculate_crc(pkt_raw + 2, pkt_size - 3);
+        uint8_t calculated_crc8 = packet_raw_calculate_crc(pkt_raw + 2, pkt_expected_size - 3);
         if (pkt->crc8 != calculated_crc8) {
-            ESP_LOGE("receive_pkt", "Получен поломаный пакет, отбрасываем");
+            ESP_LOGE(tag, "Получен поломаный пакет, отбрасываем");
             free_packet(&pkt);
             continue;
         }
@@ -135,7 +137,7 @@ void task_process_server_packets(void *pvParameters) {
             continue;
 
         packet_to_char_buff(pkt_buff_char, sizeof(pkt_buff_char), pkt);
-        ESP_LOGD(tag, "валидный пакет: %s", pkt_buff_char);
+        ESP_LOGD(tag, "%s", pkt_buff_char);
         memset(pkt_buff_char, 0, sizeof(pkt_buff_char));
 
         int status = packet_to_bytes(pkt, pkt_raw, &pkt_size);
@@ -168,10 +170,11 @@ void init_queue_tasks() {
 
 void configure_logging() {
     // esp_log_level_set("*", ESP_LOG_INFO);
-    esp_log_level_set("BLEManager", ESP_LOG_DEBUG);
+    esp_log_level_set("BLEManager", ESP_LOG_ERROR);
     esp_log_level_set("process_pkt", ESP_LOG_DEBUG);
     esp_log_level_set("transport", ESP_LOG_DEBUG);
     esp_log_level_set("client_configure_lora", ESP_LOG_DEBUG);
+    esp_log_level_set("NimBLE", ESP_LOG_WARN);
 }
 
 

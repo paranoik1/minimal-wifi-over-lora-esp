@@ -11,11 +11,14 @@
 
 #define FLAGS_BITS              4
 
-#define SIZE_METADATA_PACKET    7
+#define SIZE_METADATA_PACKET    9
 #define BYTES_AFTER_PAYLOAD     1
 #define MAX_PAYLOAD_SIZE        (MAX_PACKET_SIZE - SIZE_METADATA_PACKET - BYTES_AFTER_PAYLOAD)
 
 #define MAGIC_BYTES             0x55AA
+
+// Индекс байта length_payload в сыром пакете
+#define OFFSET_LENGTH_PAYLOAD   6
 
 
 // 0, 1, 2, 3, 4  и так далее по порядку
@@ -49,6 +52,8 @@ typedef struct _lora_packet {
     uint16_t pkt_id;
     // Всегда перед payload, чтобы легче было контролировать индекс length_payload в пакете
     uint8_t length_payload;
+    // Монотонный счетчик запросов (независимо от сессии, в отличие от pkt_id)
+    uint16_t req_id;
     // Указатель на массив байтов в куче - необходимо очищать перед очисткой самого пакета
     uint8_t* encrypted_payload;
     // Контрольная сумма всего пакета (кроме самого поля crc8)

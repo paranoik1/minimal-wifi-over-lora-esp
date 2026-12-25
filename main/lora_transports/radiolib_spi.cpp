@@ -61,6 +61,7 @@ esp_err_t lora_init()
     radio.setIrqAction(irq_isr);
     radio.setPreambleLength(12);
     radio.setCRC(0);
+    radio.explicitHeader();
 
     lora_set_bw(125.0f);
     lora_set_freq(435.15);
